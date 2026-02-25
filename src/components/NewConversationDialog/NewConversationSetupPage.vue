@@ -65,6 +65,17 @@
 				@invalid="$emit('isPasswordValid', false)" />
 		</div>
 		<ListableSettings v-model="listableValue" />
+
+		<template v-if="hasCategoriesFeature && categoriesStore.categories.length > 0">
+			<label class="new-group-conversation__label">
+				{{ t('spreed', 'Category') }}
+			</label>
+			<NcSelect
+				v-model="categoryValue"
+				:options="categoryOptions"
+				label="label"
+				track-by="id" />
+		</template>
 	</div>
 </template>
 
@@ -72,15 +83,18 @@
 import { t } from '@nextcloud/l10n'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcPasswordField from '@nextcloud/vue/components/NcPasswordField'
+import NcSelect from '@nextcloud/vue/components/NcSelect'
 import NcTextArea from '@nextcloud/vue/components/NcTextArea'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import ConversationAvatarEditor from '../ConversationSettings/ConversationAvatarEditor.vue'
 import ListableSettings from '../ConversationSettings/ListableSettings.vue'
 import { CONVERSATION } from '../../constants.ts'
 import { getTalkConfig, hasTalkFeature } from '../../services/CapabilitiesManager.ts'
+import { useCategoriesStore } from '../../stores/categories.ts'
 import generatePassword from '../../utils/generatePassword.ts'
 
 const supportsAvatar = hasTalkFeature('local', 'avatar')
+const hasCategoriesFeature = hasTalkFeature('local', 'categories-v1')
 const forcePasswordProtection = getTalkConfig('local', 'conversations', 'force-passwords')
 const maxDescriptionLength = getTalkConfig('local', 'conversations', 'description-length') || 500
 export default {
@@ -92,6 +106,7 @@ export default {
 		ListableSettings,
 		NcCheckboxRadioSwitch,
 		NcPasswordField,
+		NcSelect,
 		NcTextArea,
 		NcTextField,
 	},
@@ -116,9 +131,12 @@ export default {
 	emits: ['update:newConversation', 'update:password', 'update:listable', 'avatarEdited', 'handleEnter', 'isPasswordValid'],
 
 	setup() {
+		const categoriesStore = useCategoriesStore()
 		return {
 			supportsAvatar,
+			hasCategoriesFeature,
 			forcePasswordProtection,
+			categoriesStore,
 		}
 	},
 
@@ -205,6 +223,27 @@ export default {
 
 			set(value) {
 				this.$emit('update:listable', value)
+			},
+		},
+
+		categoryOptions() {
+			return [
+				{ id: null, label: t('spreed', 'No category') },
+				...this.categoriesStore.categories.map((c) => ({ id: c.id, label: c.name })),
+			]
+		},
+
+		categoryValue: {
+			get() {
+				const categoryId = this.newConversation.categoryId ?? null
+				if (!categoryId) {
+					return this.categoryOptions[0]
+				}
+				return this.categoryOptions.find((opt) => opt.id === categoryId) ?? this.categoryOptions[0]
+			},
+
+			set(option) {
+				this.updateNewConversation({ categoryId: option?.id ?? null })
 			},
 		},
 	},

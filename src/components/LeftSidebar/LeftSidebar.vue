@@ -238,6 +238,20 @@
 						</NcAppNavigationItem>
 					</ul>
 				</template>
+				<template v-else-if="hasCategoriesFeature && categoriesStore.categories.length > 0 && !isFiltered">
+					<template v-for="group in groupedConversations" :key="group.id">
+						<NcAppNavigationCaption
+							class="navigation-caption"
+							:name="group.name" />
+						<ConversationsListVirtual
+							v-show="filteredConversationsList.length > 0"
+							:conversations="group.conversations"
+							:loading="!conversationsInitialised"
+							:compact="isCompact"
+							class="scroller"
+							@scroll="debounceHandleScroll" />
+					</template>
+				</template>
 				<ConversationsListVirtual
 					v-else
 					v-show="filteredConversationsList.length > 0"
@@ -359,6 +373,7 @@ import { autocompleteQuery } from '../../services/coreService.ts'
 import { EventBus } from '../../services/EventBus.ts'
 import { talkBroadcastChannel } from '../../services/talkBroadcastChannel.js'
 import { useActorStore } from '../../stores/actor.ts'
+import { useCategoriesStore } from '../../stores/categories.ts'
 import { useChatExtrasStore } from '../../stores/chatExtras.ts'
 import { useFederationStore } from '../../stores/federation.ts'
 import { useSettingsStore } from '../../stores/settings.ts'
@@ -369,6 +384,7 @@ import { filterConversation, hasCall, hasUnreadMentions, shouldIncludeArchived }
 import { requestTabLeadership } from '../../utils/requestTabLeadership.js'
 
 const isFederationEnabled = getTalkConfig('local', 'federation', 'enabled')
+const hasCategoriesFeature = hasTalkFeature('local', 'categories-v1')
 const canModerateSipDialOut = hasTalkFeature('local', 'sip-support-dialout')
 	&& getTalkConfig('local', 'call', 'sip-enabled')
 	&& getTalkConfig('local', 'call', 'sip-dialout-enabled')
@@ -468,8 +484,10 @@ export default {
 			HOME_BUTTON_LABEL,
 			FILTER_LABELS,
 			actorStore: useActorStore(),
+			categoriesStore: useCategoriesStore(),
 			chatExtrasStore: useChatExtrasStore(),
 			tokenStore: useTokenStore(),
+			hasCategoriesFeature,
 		}
 	},
 
@@ -601,6 +619,34 @@ export default {
 			return (this.conversationsInitialised && !this.filteredConversationsList.length)
 				|| (this.showThreadsList && this.followedThreadsInitialised && !this.followedThreads.length)
 		},
+
+		groupedConversations() {
+			if (!this.hasCategoriesFeature || !this.categoriesStore.categories.length) {
+				return []
+			}
+
+			const groups = []
+			const categoriesById = this.categoriesStore.categoriesById
+
+			for (const category of this.categoriesStore.categories) {
+				const conversations = this.filteredConversationsList.filter(
+					(c) => c.categoryId && c.categoryId === category.id
+				)
+				if (conversations.length > 0) {
+					groups.push({ id: category.id, name: category.name, conversations })
+				}
+			}
+
+			// Uncategorized conversations
+			const uncategorized = this.filteredConversationsList.filter(
+				(c) => !c.categoryId || !categoriesById[c.categoryId]
+			)
+			if (uncategorized.length > 0) {
+				groups.push({ id: 0, name: t('spreed', 'Other'), conversations: uncategorized })
+			}
+
+			return groups
+		},
 	},
 
 	watch: {
@@ -664,6 +710,8 @@ export default {
 		this.debounceFetchSearchResults = debounce(this.fetchSearchResults, 250)
 		this.debounceFetchConversations = debounce(this.fetchConversations, 3000)
 		this.debounceHandleScroll = debounce(this.handleScroll, 50)
+
+		this.categoriesStore.loadCategories()
 
 		EventBus.on('should-refresh-conversations', this.handleShouldRefreshConversations)
 		EventBus.once('conversations-received', this.handleConversationsReceived)

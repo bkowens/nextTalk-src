@@ -162,10 +162,18 @@ export type SignalingSessionPayload = InternalSignalingSession
 	| StandaloneSignalingJoinSession
 	| StandaloneSignalingUpdateSession
 
+// Categories
+export type Category = {
+	id: number
+	name: string
+	description: string
+}
+
 // Conversations
 export type Conversation = components['schemas']['Room'] & {
 	// internal parameter up to mock a conversation object
 	isDummyConversation?: true
+	categoryId?: number
 }
 
 export type getAllConversationsParams = operations['room-get-rooms']['parameters']['query']

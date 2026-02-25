@@ -12,6 +12,12 @@ namespace OCA\Talk;
 /**
  * @psalm-type TalkActorTypes = 'users'|'groups'|'guests'|'emails'|'circles'|'bridged'|'bots'|'federated_users'|'phones'
  *
+ * @psalm-type TalkCategory = array{
+ *     id: int,
+ *     name: string,
+ *     description: string,
+ * }
+ *
  * @psalm-type TalkBan = array{
  *     id: int,
  *     moderatorActorType: string,
@@ -393,6 +399,8 @@ namespace OCA\Talk;
  *     hiddenPinnedId: int,
  *     // Required capability: `scheduled-messages` (local)
  *     hasScheduledMessages: int,
+ *     // Required capability: `categories-v1`
+ *     categoryId: int,
  * }
  *
  * @psalm-type TalkDashboardEventAttachment = array{

@@ -128,6 +128,7 @@ import NewConversationSetupPage from './NewConversationSetupPage.vue'
 import { useIsInCall } from '../../composables/useIsInCall.js'
 import { CONVERSATION } from '../../constants.ts'
 import { getTalkConfig } from '../../services/CapabilitiesManager.ts'
+import { useCategoriesStore } from '../../stores/categories.ts'
 import { copyConversationLinkToClipboard } from '../../utils/handleUrl.ts'
 
 const NEW_CONVERSATION = {
@@ -137,6 +138,7 @@ const NEW_CONVERSATION = {
 	hasPassword: false,
 	type: CONVERSATION.TYPE.GROUP,
 	isDummyConversation: true,
+	categoryId: null,
 }
 const maxDescriptionLength = getTalkConfig('local', 'conversations', 'description-length') || 500
 export default {
@@ -175,12 +177,15 @@ export default {
 		const dialogHeaderPrepId = `new-conversation-prepare-${useId()}`
 		const dialogHeaderResId = `new-conversation-result-${useId()}`
 
+		const categoriesStore = useCategoriesStore()
+
 		return {
 			isInCall,
 			selectedParticipants,
 			lockedParticipants,
 			dialogHeaderPrepId,
 			dialogHeaderResId,
+			categoriesStore,
 		}
 	},
 
@@ -319,6 +324,7 @@ export default {
 					listable: this.listable,
 					participants: this.selectedParticipants,
 					avatar,
+					categoryId: this.newConversation.categoryId ?? null,
 				})
 				this.newConversation.token = conversation.token
 			} catch (exception) {
@@ -373,6 +379,9 @@ export default {
 		},
 	},
 
+	mounted() {
+		this.categoriesStore.loadCategories()
+	},
 }
 
 </script>

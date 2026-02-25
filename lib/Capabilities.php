@@ -130,6 +130,7 @@ class Capabilities implements IPublicCapability {
 		'federated-shared-items',
 		'scheduled-messages',
 		'conversation-presets',
+		'categories-v1',
 	];
 
 	public const CONDITIONAL_FEATURES = [

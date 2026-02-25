@@ -144,6 +144,7 @@ class Room {
 		private int $mentionPermissions,
 		private string $liveTranscriptionLanguageId,
 		private int $lastPinnedId,
+		private ?int $categoryId = null,
 	) {
 	}
 
@@ -625,5 +626,13 @@ class Room {
 
 	public function setLastPinnedId(int $lastPinnedId): void {
 		$this->lastPinnedId = $lastPinnedId;
+	}
+
+	public function getCategoryId(): ?int {
+		return $this->categoryId;
+	}
+
+	public function setCategoryId(?int $categoryId): void {
+		$this->categoryId = $categoryId;
 	}
 }

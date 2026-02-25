@@ -155,6 +155,7 @@ class RoomFormatter {
 			'liveTranscriptionLanguageId' => '',
 			'lastPinnedId' => 0,
 			'hiddenPinnedId' => 0,
+			'categoryId' => $room->getCategoryId() ?? 0,
 			'isArchived' => false,
 			'isImportant' => false,
 			'isSensitive' => false,
@@ -248,6 +249,7 @@ class RoomFormatter {
 			'isSensitive' => $attendee->isSensitive(),
 			'lastPinnedId' => $room->getLastPinnedId(),
 			'hiddenPinnedId' => $attendee->getHiddenPinnedId(),
+			'categoryId' => $room->getCategoryId() ?? 0,
 		]);
 
 		if ($room->isFederatedConversation()) {

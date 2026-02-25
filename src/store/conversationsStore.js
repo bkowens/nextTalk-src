@@ -54,6 +54,7 @@ import {
 	unarchiveConversation,
 	unbindConversationFromObject,
 } from '../services/conversationsService.ts'
+import { setConversationCategory } from '../services/categoriesService.ts'
 import { setLiveTranscriptionLanguage } from '../services/liveTranscriptionService.ts'
 import {
 	clearConversationHistory,
@@ -1099,6 +1100,7 @@ const actions = {
 	 * @param {number} [payload.listable] whether a conversation is opened to registered users
 	 * @param {Array} [payload.participants] list of participants
 	 * @param {object} [payload.avatar] avatar object: { emoji, color } | { file }
+	 * @param {number|null} [payload.categoryId] category ID to assign to the conversation
 	 * @return {object} new conversation object
 	 */
 	async createGroupConversation(context, {
@@ -1111,6 +1113,7 @@ const actions = {
 		listable,
 		participants,
 		avatar,
+		categoryId,
 	}) {
 		if (roomType === CONVERSATION.TYPE.PUBLIC && forcePasswordProtection && !password) {
 			throw new Error('password_required')
@@ -1161,6 +1164,10 @@ const actions = {
 			// FIXME Both advanced and legacy API do not support picture avatar upload on creation
 			if (avatar?.file) {
 				promises.push(context.dispatch('setConversationAvatarAction', { token, file: avatar.file }))
+			}
+
+			if (categoryId) {
+				promises.push(setConversationCategory(token, categoryId))
 			}
 
 			if (!supportConversationCreationAll) {
