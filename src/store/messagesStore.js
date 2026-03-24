@@ -40,6 +40,24 @@ import { convertToUnix } from '../utils/formattedTime.ts'
 import { isHiddenSystemMessage } from '../utils/message.ts'
 
 /**
+ * Compares two parent message objects by their key fields, avoiding JSON.stringify.
+ * Checks id, message text, messageType, lastEditTimestamp, and reactions count.
+ *
+ * @param {object} a First parent message
+ * @param {object} b Second parent message
+ * @return {boolean} true if the parents are considered equal
+ */
+function parentMessagesEqual(a, b) {
+	if (a === b) return true
+	if (!a || !b) return false
+	return a.id === b.id
+		&& a.message === b.message
+		&& a.messageType === b.messageType
+		&& a.lastEditTimestamp === b.lastEditTimestamp
+		&& Object.keys(a.reactions ?? {}).length === Object.keys(b.reactions ?? {}).length
+}
+
+/**
  * Returns whether the given message contains a mention to self, directly
  * or indirectly through a global mention.
  *
@@ -132,6 +150,12 @@ function state() {
 		 * Array of temporary message id to cancel function for the "postNewMessage" action
 		 */
 		cancelPostNewMessage: {},
+
+		/**
+		 * Index mapping parent message ids to sets of child message ids per token.
+		 * { [token]: { [parentId]: Set<childId> } }
+		 */
+		parentIdIndex: {},
 	}
 }
 
@@ -261,6 +285,18 @@ const mutations = {
 			preparedMessage.parent.isThread = preparedMessage.isThread
 		}
 		state.messages[token][message.id] = preparedMessage
+
+		// Maintain parentIdIndex
+		if (preparedMessage.parent?.id) {
+			if (!state.parentIdIndex[token]) {
+				state.parentIdIndex[token] = {}
+			}
+			const pid = String(preparedMessage.parent.id)
+			if (!state.parentIdIndex[token][pid]) {
+				state.parentIdIndex[token][pid] = new Set()
+			}
+			state.parentIdIndex[token][pid].add(String(preparedMessage.id))
+		}
 	},
 	/**
 	 * Deletes a message from the store.
@@ -348,6 +384,9 @@ const mutations = {
 		}
 		if (state.messages[token]) {
 			delete state.messages[token]
+		}
+		if (state.parentIdIndex[token]) {
+			delete state.parentIdIndex[token]
 		}
 	},
 
@@ -503,7 +542,7 @@ const actions = {
 
 			// If parent message is presented in store and is different, we update it
 			const parentInStore = context.getters.message(token, message.parent.id)
-			if (Object.keys(parentInStore).length !== 0 && JSON.stringify(parentInStore) !== JSON.stringify(message.parent)) {
+			if (Object.keys(parentInStore).length !== 0 && !parentMessagesEqual(parentInStore, message.parent)) {
 				if (fromRealtime && !message.parent.reactionsSelf) {
 					// Message object might come from signaling, where we don't relay this field
 					message.parent.reactionsSelf = parentInStore.reactionsSelf ?? []
@@ -550,11 +589,15 @@ const actions = {
 				}
 
 				// Check existing messages for having a deleted / edited message as parent, and update them
-				context.getters.messagesList(token)
-					.filter((storedMessage) => storedMessage.parent?.id === message.parent.id && JSON.stringify(storedMessage.parent) !== JSON.stringify(message.parent))
-					.forEach((storedMessage) => {
-						context.commit('addMessage', { token, message: { ...storedMessage, parent: message.parent } })
-					})
+				const childIds = context.state.parentIdIndex[token]?.[String(message.parent.id)]
+				if (childIds) {
+					for (const childId of childIds) {
+						const storedMessage = context.state.messages[token]?.[childId]
+						if (storedMessage && !parentMessagesEqual(storedMessage.parent, message.parent)) {
+							context.commit('addMessage', { token, message: { ...storedMessage, parent: message.parent } })
+						}
+					}
+				}
 			}
 
 			// Auto unpin system message (for time-limited pins)

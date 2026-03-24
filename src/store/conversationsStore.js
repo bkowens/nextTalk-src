@@ -147,13 +147,8 @@ const getters = {
 		return Object.values(state.conversations)
 			// Filter out breakout rooms
 			.filter((conversation) => conversation.objectType !== CONVERSATION.OBJECT_TYPE.BREAKOUT_ROOM)
-			// Sort by isFavorite and lastActivity
-			.sort((conversation1, conversation2) => {
-				if (conversation1.isFavorite !== conversation2.isFavorite) {
-					return conversation1.isFavorite ? -1 : 1
-				}
-				return conversation2.lastActivity - conversation1.lastActivity
-			})
+			// Sort by precomputed _sortKey (isFavorite + lastActivity), descending
+			.sort((a, b) => b._sortKey - a._sortKey)
 	},
 	/**
 	 * List of all archived conversations sorted
@@ -209,6 +204,9 @@ const mutations = {
 	 * @param {object} conversation the conversation;
 	 */
 	addConversation(state, conversation) {
+		// Compute a stable sort key combining isFavorite (1 or 0) and lastActivity
+		// isFavorite conversations sort before others (higher = earlier)
+		conversation._sortKey = (conversation.isFavorite ? 2_000_000_000 : 0) + conversation.lastActivity
 		state.conversations[conversation.token] = conversation
 	},
 
@@ -219,6 +217,7 @@ const mutations = {
 	 * @param {object} conversation the new conversation object
 	 */
 	updateConversation(state, conversation) {
+		conversation._sortKey = (conversation.isFavorite ? 2_000_000_000 : 0) + conversation.lastActivity
 		state.conversations[conversation.token] = conversation
 	},
 

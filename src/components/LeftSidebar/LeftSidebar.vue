@@ -116,6 +116,16 @@
 						</NcActionButton>
 
 						<NcActionButton
+							v-if="hasCategoriesFeature && isAdmin"
+							closeAfterClick
+							@click="showModalNewCategory">
+							<template #icon>
+								<IconTagPlusOutline :size="20" />
+							</template>
+							{{ t('spreed', 'Create a category') }}
+						</NcActionButton>
+
+						<NcActionButton
 							v-if="canModerateSipDialOut"
 							closeAfterClick
 							@click="showModalCallPhoneDialog">
@@ -132,6 +142,9 @@
 
 				<!-- New Conversation dialog -->
 				<NewConversationDialog ref="newConversationDialog" :canModerateSipDialOut="canModerateSipDialOut" />
+
+				<!-- New Category dialog -->
+				<NewCategoryDialog v-if="hasCategoriesFeature && isAdmin" ref="newCategoryDialog" />
 
 				<!-- New phone (SIP dial-out) dialog -->
 				<CallPhoneDialog v-if="canModerateSipDialOut" ref="callPhoneDialog" />
@@ -239,18 +252,17 @@
 					</ul>
 				</template>
 				<template v-else-if="hasCategoriesFeature && categoriesStore.categories.length > 0 && !isFiltered">
-					<template v-for="group in groupedConversations" :key="group.id">
-						<NcAppNavigationCaption
-							class="navigation-caption"
-							:name="group.name" />
-						<ConversationsListVirtual
-							v-show="filteredConversationsList.length > 0"
-							:conversations="group.conversations"
-							:loading="!conversationsInitialised"
+					<div
+						class="category-groups"
+						@dragover.prevent
+						@drop.prevent="onCategoryDropEnd">
+						<CategoryGroup
+							v-for="group in groupedConversations"
+							:key="group.id"
+							:group="group"
 							:compact="isCompact"
-							class="scroller"
-							@scroll="debounceHandleScroll" />
-					</template>
+							@category-drop="onCategoryDrop" />
+					</div>
 				</template>
 				<ConversationsListVirtual
 					v-else
@@ -318,6 +330,7 @@ import { showError } from '@nextcloud/dialogs'
 import { emit } from '@nextcloud/event-bus'
 import { loadState } from '@nextcloud/initial-state'
 import { t } from '@nextcloud/l10n'
+import { getCurrentUser } from '@nextcloud/auth'
 import { useIsMobile } from '@nextcloud/vue/composables/useIsMobile'
 import debounce from 'debounce'
 import { ref } from 'vue'
@@ -349,12 +362,15 @@ import IconMessageOutline from 'vue-material-design-icons/MessageOutline.vue'
 import IconNoteEditOutline from 'vue-material-design-icons/NoteEditOutline.vue'
 import IconPhoneOutline from 'vue-material-design-icons/PhoneOutline.vue'
 import IconPlus from 'vue-material-design-icons/Plus.vue'
+import IconTagPlusOutline from 'vue-material-design-icons/TagPlusOutline.vue'
+import NewCategoryDialog from './NewCategoryDialog.vue'
 import NewConversationDialog from '../NewConversationDialog/NewConversationDialog.vue'
 import ThreadItem from '../RightSidebar/Threads/ThreadItem.vue'
 import LoadingPlaceholder from '../UIShared/LoadingPlaceholder.vue'
 import SearchBox from '../UIShared/SearchBox.vue'
 import TransitionWrapper from '../UIShared/TransitionWrapper.vue'
 import CallPhoneDialog from './CallPhoneDialog/CallPhoneDialog.vue'
+import CategoryGroup from './CategoryGroup.vue'
 import ConversationsListVirtual from './ConversationsList/ConversationsListVirtual.vue'
 import InvitationHandler from './InvitationHandler.vue'
 import OpenConversationsList from './OpenConversationsList/OpenConversationsList.vue'
@@ -411,6 +427,7 @@ export default {
 		LoadingPlaceholder,
 		ThreadItem,
 		CallPhoneDialog,
+		CategoryGroup,
 		InvitationHandler,
 		NcAppNavigation,
 		NcAppNavigationCaption,
@@ -445,7 +462,9 @@ export default {
 		IconCogOutline,
 		IconFormatListBulleted,
 		IconNoteEditOutline,
+		IconTagPlusOutline,
 		NcEmptyContent,
+		NewCategoryDialog,
 	},
 
 	setup() {
@@ -488,6 +507,7 @@ export default {
 			chatExtrasStore: useChatExtrasStore(),
 			tokenStore: useTokenStore(),
 			hasCategoriesFeature,
+			isAdmin: getCurrentUser()?.isAdmin ?? false,
 		}
 	},
 
@@ -517,6 +537,7 @@ export default {
 			isFocused: false,
 			isNavigating: false,
 			fallbackConversationToken: null,
+			_broadcastChannelHandler: null,
 		}
 	},
 
@@ -628,7 +649,8 @@ export default {
 			const groups = []
 			const categoriesById = this.categoriesStore.categoriesById
 
-			for (const category of this.categoriesStore.categories) {
+			// Use orderedCategories to respect user-defined category order
+			for (const category of this.categoriesStore.orderedCategories) {
 				const conversations = this.filteredConversationsList.filter(
 					(c) => c.categoryId && c.categoryId === category.id
 				)
@@ -637,7 +659,7 @@ export default {
 				}
 			}
 
-			// Uncategorized conversations
+			// Uncategorized conversations always at the bottom
 			const uncategorized = this.filteredConversationsList.filter(
 				(c) => !c.categoryId || !categoriesById[c.categoryId]
 			)
@@ -678,7 +700,7 @@ export default {
 			}, 30000)
 		})
 
-		talkBroadcastChannel.addEventListener('message', (event) => {
+		this._broadcastChannelHandler = (event) => {
 			if (this.isCurrentTabLeader) {
 				switch (event.data.message) {
 					case 'force-fetch-all-conversations':
@@ -703,7 +725,8 @@ export default {
 						break
 				}
 			}
-		})
+		}
+		talkBroadcastChannel.addEventListener('message', this._broadcastChannelHandler)
 	},
 
 	mounted() {
@@ -722,6 +745,8 @@ export default {
 	},
 
 	beforeUnmount() {
+		talkBroadcastChannel.removeEventListener('message', this._broadcastChannelHandler)
+
 		this.debounceFetchSearchResults.clear?.()
 		this.debounceFetchConversations.clear?.()
 		this.debounceHandleScroll.clear?.()
@@ -750,9 +775,36 @@ export default {
 			this.chatExtrasStore.fetchFollowedThreadsList(this.followedThreads.length)
 		},
 
+		/**
+		 * Handle category-drop event from CategoryGroup: move fromId before toId.
+		 *
+		 * @param fromId The dragged category ID
+		 * @param toId   The category ID it was dropped onto
+		 */
+		onCategoryDrop(fromId, toId) {
+			this.categoriesStore.moveCategoryBefore(fromId, toId)
+		},
+
+		/**
+		 * Handle drop on the outer container (move dragged category to end).
+		 *
+		 * @param event The drop DragEvent
+		 */
+		onCategoryDropEnd(event) {
+			const raw = event.dataTransfer?.getData('application/x-talk-category')
+			if (!raw) { return }
+			const fromId = parseInt(raw, 10)
+			if (isNaN(fromId)) { return }
+			this.categoriesStore.moveCategoryToEnd(fromId)
+		},
+
 		t,
 		showModalNewConversation() {
 			this.$refs.newConversationDialog.showModal()
+		},
+
+		showModalNewCategory() {
+			this.$refs.newCategoryDialog.showModal()
 		},
 
 		showModalListConversations() {
@@ -1242,5 +1294,161 @@ export default {
 
 :deep(.app-navigation__list) {
 	padding: 0 !important;
+}
+
+// ---------------------------------------------------------------------------
+// Discord sidebar overrides
+// ---------------------------------------------------------------------------
+
+// Sidebar container background
+:deep(.app-navigation) {
+	background-color: #2f3136 !important;
+	font-family: "gg sans", "Noto Sans", "Helvetica Neue", Helvetica, Arial, sans-serif !important;
+}
+
+// Navigation item base style — Discord channel list item look
+:deep(.app-navigation-item),
+:deep(.app-navigation-entry) {
+	border-radius: 4px !important;
+	margin-block: 1px !important;
+	margin-inline: 8px !important;
+
+	.app-navigation-entry-link {
+		border-radius: 4px !important;
+		height: 32px !important;
+		padding-inline: 8px !important;
+		color: #72767d !important;
+		transition: background-color 0.1s ease, color 0.1s ease !important;
+	}
+
+	.app-navigation-entry__name {
+		color: #72767d !important;
+		font-size: 0.9375rem !important;
+		font-weight: 500 !important;
+	}
+
+	// Hover
+	&:hover .app-navigation-entry-link {
+		background-color: rgba(79, 84, 92, 0.16) !important;
+		color: #dcddde !important;
+
+		.app-navigation-entry__name {
+			color: #dcddde !important;
+		}
+	}
+
+	// Active / selected
+	&.active .app-navigation-entry-link,
+	.app-navigation-entry-link.router-link-exact-active {
+		background-color: rgba(79, 84, 92, 0.32) !important;
+		color: #ffffff !important;
+
+		.app-navigation-entry__name {
+			color: #ffffff !important;
+			font-weight: 600 !important;
+		}
+	}
+}
+
+// Navigation section captions / category headers
+:deep(.app-navigation-caption) {
+	margin-block: 16px 4px !important;
+	padding-inline: 8px !important;
+
+	.app-navigation-caption__name {
+		color: #72767d !important;
+		text-transform: uppercase !important;
+		font-size: 0.75rem !important;
+		font-weight: 700 !important;
+		letter-spacing: 0.03em !important;
+	}
+}
+
+// Navigation footer (settings / archived button area)
+.left-sidebar__settings-button-container {
+	background-color: #292b2f !important;
+	border-top: 1px solid rgba(79, 84, 92, 0.48) !important;
+
+	:deep(.button-vue) {
+		color: #b9bbbe !important;
+		font-size: 0.875rem !important;
+
+		&:hover {
+			background-color: rgba(79, 84, 92, 0.16) !important;
+			color: #dcddde !important;
+		}
+	}
+}
+
+// Search / filter bar
+.conversations-search {
+	:deep(.input-field__input),
+	:deep(input) {
+		background-color: #202225 !important;
+		color: #dcddde !important;
+		border-color: transparent !important;
+		border-radius: 4px !important;
+
+		&::placeholder {
+			color: #72767d !important;
+		}
+
+		&:focus {
+			border-color: #5865f2 !important;
+			box-shadow: none !important;
+		}
+	}
+}
+
+// Filter chips
+:deep(.nc-chip),
+:deep([class*="chip"]) {
+	background-color: #4f545c !important;
+	color: #dcddde !important;
+	border-color: rgba(79, 84, 92, 0.48) !important;
+}
+
+// Action / filter buttons in sidebar header
+.new-conversation {
+	:deep(.button-vue--variant-tertiary) {
+		color: #72767d !important;
+
+		&:hover {
+			color: #dcddde !important;
+			background-color: rgba(79, 84, 92, 0.16) !important;
+		}
+	}
+
+	:deep(.button-vue--variant-secondary) {
+		background-color: rgba(88, 101, 242, 0.15) !important;
+		color: #5865f2 !important;
+
+		&:hover {
+			background-color: rgba(88, 101, 242, 0.25) !important;
+		}
+	}
+}
+
+// Unread mention button (floats at bottom of list)
+.unread-mention-button {
+	background-color: #5865f2 !important;
+	color: #fff !important;
+	border-radius: 16px !important;
+
+	&:hover {
+		background-color: #4752c4 !important;
+	}
+}
+
+// Navigation item (Home, Threads, etc.) icon sizing
+.navigation-item {
+	:deep(.app-navigation-entry-icon) {
+		color: #72767d !important;
+	}
+
+	&:hover :deep(.app-navigation-entry-icon),
+	:deep(.app-navigation-entry-link.router-link-exact-active .app-navigation-entry-icon) {
+		color: #dcddde !important;
+	}
 }
 </style>

@@ -40,52 +40,56 @@
 				</div>
 			</TransitionWrapper>
 
-			<ul
-				v-for="(list, dateTimestamp) in messagesGroupedByDateByAuthor"
-				:key="`section_${dateTimestamp}`"
-				:ref="`dateGroup-${token}`"
-				:data-date-timestamp="dateTimestamp"
-				class="scroller__content"
-				:class="{ 'has-sticky': dateTimestamp === stickyDate }">
-				<li :key="`${currentDay}_${dateTimestamp}`" class="messages-date">
-					<ScheduledDateTime
-						v-if="showScheduledMessages"
-						:time="dateTimestamp * 1000"
-						class="messages-date__text"
-						role="heading"
-						aria-level="3" />
-					<StaticDateTime
-						v-else
-						:time="dateTimestamp * 1000"
-						class="messages-date__text"
-						role="heading"
-						aria-level="3" />
-				</li>
+			<div
+				:style="{ paddingTop: virtualPaddingTop + 'px', paddingBottom: virtualPaddingBottom + 'px' }">
 				<template
-					v-for="group in list"
-					:key="group.id">
-					<component
-						:is="messagesGroupComponent[group.type]"
-						:token="token"
-						:messages="group.messages"
-						:previousMessageId="group.previousMessageId"
-						:nextMessageId="group.nextMessageId" />
-					<div
-						v-if="isLastReadMessage(group)"
-						v-intersection-observer="lastReadMessageVisibilityChanged"
-						class="message-unread-marker">
-						<div class="message-unread-marker__wrapper">
-							<span class="message-unread-marker__text">{{ t('spreed', 'Unread messages') }}</span>
-							<NcAssistantButton
-								v-if="shouldShowSummaryOption"
-								:disabled="loadingSummary"
-								@click="generateSummary">
-								{{ t('spreed', 'Generate summary') }}
-							</NcAssistantButton>
+					v-for="item in visibleFlatItems"
+					:key="item.key">
+					<ul
+						v-if="item.type === 'date'"
+						:ref="`dateGroup-${token}`"
+						:data-date-timestamp="item.dateTimestamp"
+						class="scroller__content"
+						:class="{ 'has-sticky': item.dateTimestamp === stickyDate }">
+						<li class="messages-date">
+							<ScheduledDateTime
+								v-if="showScheduledMessages"
+								:time="item.dateTimestamp * 1000"
+								class="messages-date__text"
+								role="heading"
+								aria-level="3" />
+							<StaticDateTime
+								v-else
+								:time="item.dateTimestamp * 1000"
+								class="messages-date__text"
+								role="heading"
+								aria-level="3" />
+						</li>
+					</ul>
+					<template v-else-if="item.type === 'group'">
+						<component
+							:is="messagesGroupComponent[item.group.type]"
+							:token="token"
+							:messages="item.group.messages"
+							:previousMessageId="item.group.previousMessageId"
+							:nextMessageId="item.group.nextMessageId" />
+						<div
+							v-if="isLastReadMessage(item.group)"
+							v-intersection-observer="lastReadMessageVisibilityChanged"
+							class="message-unread-marker">
+							<div class="message-unread-marker__wrapper">
+								<span class="message-unread-marker__text">{{ t('spreed', 'Unread messages') }}</span>
+								<NcAssistantButton
+									v-if="shouldShowSummaryOption"
+									:disabled="loadingSummary"
+									@click="generateSummary">
+									{{ t('spreed', 'Generate summary') }}
+								</NcAssistantButton>
+							</div>
 						</div>
-					</div>
+					</template>
 				</template>
-			</ul>
+			</div>
 
 			<TransitionWrapper name="fade">
 				<span v-if="loadingNewMessages" class="scroller__loading-new">
@@ -250,6 +254,10 @@ export default {
 			isUnreadMarkerSeen: false,
 
 			loadingSummary: false,
+
+			virtualScrollTop: 0,
+			virtualContainerHeight: 0,
+			VIRTUAL_OVERSCAN: 5,
 		}
 	},
 
@@ -317,6 +325,81 @@ export default {
 
 		showPinnedMessages() {
 			return this.chatExtrasStore.hasPinnedMessageShown(this.token)
+		},
+
+		flatMessageItems() {
+			const items = []
+			for (const [dateTimestamp, groups] of Object.entries(this.messagesGroupedByDateByAuthor)) {
+				items.push({
+					type: 'date',
+					key: `date_${dateTimestamp}`,
+					dateTimestamp,
+					estimatedHeight: 36,
+				})
+				for (const group of Object.values(groups)) {
+					items.push({
+						type: 'group',
+						key: `group_${group.id}`,
+						group,
+						dateTimestamp,
+						estimatedHeight: 40 + group.messages.length * 72,
+					})
+				}
+			}
+			return items
+		},
+
+		cumulativeOffsets() {
+			const offsets = new Array(this.flatMessageItems.length + 1)
+			offsets[0] = 0
+			for (let i = 0; i < this.flatMessageItems.length; i++) {
+				offsets[i + 1] = offsets[i] + this.flatMessageItems[i].estimatedHeight
+			}
+			return offsets
+		},
+
+		totalVirtualHeight() {
+			return this.cumulativeOffsets[this.flatMessageItems.length] ?? 0
+		},
+
+		visibleRange() {
+			if (this.flatMessageItems.length === 0) return { first: 0, last: -1 }
+			const viewStart = this.virtualScrollTop
+			const viewEnd = viewStart + Math.max(this.virtualContainerHeight, 800)
+
+			// Binary search: first item whose bottom edge > viewStart
+			let lo = 0; let hi = this.flatMessageItems.length - 1
+			while (lo < hi) {
+				const mid = (lo + hi) >> 1
+				if (this.cumulativeOffsets[mid + 1] <= viewStart) lo = mid + 1
+				else hi = mid
+			}
+			const first = Math.max(0, lo - this.VIRTUAL_OVERSCAN)
+
+			// Linear scan forward for last visible item
+			let last = lo
+			while (last < this.flatMessageItems.length - 1 && this.cumulativeOffsets[last] < viewEnd) {
+				last++
+			}
+			last = Math.min(this.flatMessageItems.length - 1, last + this.VIRTUAL_OVERSCAN)
+
+			return { first, last }
+		},
+
+		virtualPaddingTop() {
+			return this.cumulativeOffsets[this.visibleRange.first] ?? 0
+		},
+
+		virtualPaddingBottom() {
+			const last = this.visibleRange.last
+			if (last < 0) return 0
+			return this.totalVirtualHeight - (this.cumulativeOffsets[last + 1] ?? this.totalVirtualHeight)
+		},
+
+		visibleFlatItems() {
+			const { first, last } = this.visibleRange
+			if (last < first) return []
+			return this.flatMessageItems.slice(first, last + 1)
 		},
 	},
 
@@ -410,6 +493,7 @@ export default {
 	},
 
 	mounted() {
+		this.virtualContainerHeight = this.$refs.scroller?.clientHeight ?? 0
 		this.debounceUpdateReadMarkerPosition = debounce(this.updateReadMarkerPosition, 1000)
 		this.debounceHandleScroll = debounce(this.handleScroll, 50)
 
@@ -543,9 +627,17 @@ export default {
 				return false
 			}
 
-			// Compare ids and stringified messages (look for temporary, edited, deleted messages, replaced from server)
-			return group1.messages.every((message, index) => group2.messages[index].id === message.id
-				&& JSON.stringify(group2.messages[index]) === JSON.stringify(message))
+			// Compare ids and key fields (look for temporary, edited, deleted messages, replaced from server)
+			return group1.messages.every((message, index) => {
+				const other = group2.messages[index]
+				return other.id === message.id
+					&& other.message === message.message
+					&& other.messageType === message.messageType
+					&& other.lastEditTimestamp === message.lastEditTimestamp
+					&& other.timestamp === message.timestamp
+					&& other.actorId === message.actorId
+					&& other.deleted === message.deleted
+			})
 		},
 
 		/**
@@ -692,6 +784,8 @@ export default {
 		},
 
 		onScroll(event) {
+			this.virtualScrollTop = event.target.scrollTop
+			this.virtualContainerHeight = event.target.clientHeight
 			// handle scrolling status
 			if (this.isScrolling) {
 				clearTimeout(this.endScrollTimeout)
